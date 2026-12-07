@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TurfSync Website</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a working operator console, calm and exact, like a front-desk tool.
+   IDEA: the dome's chalkboard schedule, fields drawn as turf lanes with chalk lines.
+   PICTURE: the live schedule board, cancelled slot glowing red, refilled slot lit like floodlights.
+   COLOUR and TYPE: turf green field, chalk white cards, floodlight yellow for money recovered, red for at risk. Barlow Condensed for stadium lettering, Barlow for text.
+   LAYOUT: board and agent steps left, phone and front desk inbox right; stacks on phones. */
+:root{color-scheme:light dark;--bg:light-dark(#eef2ea,#0a1710);--ink:light-dark(#10241a,#e6eee4);--mut:light-dark(#4d6356,#9fb3a5);--card:light-dark(#fff,#12251a);--line:light-dark(#d5ded2,#24402e);--turf:#1f6b3a;--turf2:#18592f;--chalk:#f7faf3;--lite:#ffd23f;--risk:#e5482f;--ok:#2f9e5b}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3,.num{font-family:"Barlow Condensed",Barlow,sans-serif;font-weight:700;line-height:1.05;margin:0}
+button{font:inherit;cursor:pointer;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);min-height:44px;padding:8px 14px}
+button:focus-visible,input:focus-visible{outline:3px solid var(--lite);outline-offset:2px}
+button.pri{background:var(--turf);color:#fff;border-color:var(--turf);font-weight:600}
+button:disabled{opacity:.45;cursor:default}
+.wrap{max-width:1240px;margin:0 auto;padding:0 max(3vw,14px)}
+.small{font-size:13px;color:var(--mut)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{background:var(--turf);color:#fff;padding:18px 0 0}
+.top .row{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:flex-end;justify-content:space-between}
+.top h1{font-size:clamp(32px,5vw,48px)}
+.top p{margin:4px 0 0;opacity:.85}
+.hdr-r{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.dm{display:inline-flex;align-items:center;gap:8px;background:rgba(0,0,0,.25);border-radius:999px;padding:4px 6px 4px 12px;font-size:14px;cursor:pointer}
+body:not(.demo) .demo-only{display:none!important}
+body:not(.demo) .phone{background:var(--card);border:1px solid var(--line);box-shadow:none;padding:0;border-radius:14px}
+body:not(.demo) .scr{border-radius:14px;height:420px}
+.badge{display:inline-flex;align-items:center;gap:8px;background:rgba(0,0,0,.25);border-radius:999px;padding:6px 12px;font-size:14px}
+.badge i{width:9px;height:9px;border-radius:50%;background:#aaa;display:inline-block}
+.badge.live i{background:var(--lite)}
+.stats{display:flex;flex-wrap:wrap;gap:8px 28px;margin-top:14px}
+.stats div{display:flex;flex-direction:column}
+.stats .num{font-size:30px}
+.stats span{font-size:13px;opacity:.85}
+.tabs{display:flex;gap:4px;margin-top:16px;overflow-x:auto}
+.tabs button{border:0;border-radius:10px 10px 0 0;background:rgba(255,255,255,.12);color:#fff;flex:none}
+.tabs button[aria-selected=true]{background:var(--bg);color:var(--ink);font-weight:600}
+</style>
+<header class="top">
+ <div class="wrap">
+  <div class="row">
+   <div>
+    <h1>TurfSync</h1>
+    <p>Fill every cancelled hour · Maple Dome · Front Desk</p>
+   </div>
+   <div class="hdr-r"><label class="dm"><span>Demo mode</span><span class="tog"><input type="checkbox" id="demoMode"><span></span></span></label><span class="badge" id="aiBadge"><i></i><span id="aiText">AI: connecting…</span></span></div>
+  </div>
+  <div class="stats">
+   <div><b class="num" id="stRec">$0</b><span>recovered tonight</span></div>
+   <div><b class="num" id="stHrs">0</b><span>hours refilled</span></div>
+   <div><b class="num" id="stTxt">0</b><span>texts sent</span></div>
+   <div><b class="num" id="stEsc">0</b><span>sent to front desk</span></div>
+  </div>
+  <nav class="tabs" role="tablist">
+   <button role="tab" data-tab="demo" aria-selected="true">Tonight</button>
+   <button role="tab" data-tab="wait" aria-selected="false">Waitlist</button>
+   <button role="tab" data-tab="set" aria-selected="false">Settings</button>
+  </nav>
+ </div>
+</header>
+
+<style>
+.view{display:none;padding:20px 0 48px}.view.on{display:block}
+.grid2{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:20px}
+@media(max-width:960px){.grid2{grid-template-columns:minmax(0,1fr)}}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+.panel h2{font-size:26px;margin-bottom:8px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
+.board{background:var(--turf);border-radius:14px;padding:10px;display:grid;grid-template-columns:62px repeat(3,minmax(0,1fr));gap:6px;
+ background-image:repeating-linear-gradient(90deg,var(--turf) 0 40px,var(--turf2) 40px 80px)}
+.board .h{color:#fff;font:700 18px "Barlow Condensed",sans-serif;text-align:center;padding:4px 0;border-bottom:2px solid rgba(255,255,255,.7)}
+.board .t{color:#fff;font:700 18px "Barlow Condensed",sans-serif;display:flex;align-items:center;white-space:nowrap}
+.cell{min-height:62px;border-radius:9px;text-align:left;padding:6px 9px;background:var(--chalk);color:#10241a;border:2px solid transparent;display:flex;flex-direction:column;justify-content:center;gap:1px;line-height:1.2}
+.cell b{font-weight:600;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cell small{font-size:13px;color:#4d6356}
+.cell.open{background:transparent;border:2px dashed rgba(255,255,255,.6);color:#fff}.cell.open small{color:#e6f2e9}
+.cell.cancelled{background:#fff1ee;border-color:var(--risk);animation:pulse 1.4s ease-in-out infinite}
+.cell.cancelled small{color:var(--risk);font-weight:600}
+.cell.refilled{background:var(--lite);border-color:#fff}
+.cell.sel{outline:3px solid var(--lite);outline-offset:2px}
+@keyframes pulse{50%{box-shadow:0 0 0 6px rgba(229,72,47,.25)}}
+@media(max-width:600px){.board{grid-template-columns:44px repeat(3,minmax(0,1fr));gap:4px;padding:6px}.cell{padding:5px;min-height:56px}.cell b{font-size:13px}.board .t{font-size:15px}}
+.selbar{margin-top:10px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;min-height:44px}
+</style>
+<main class="wrap">
+<section class="view on" id="v-demo">
+ <div class="bar demo-only">
+  <button class="pri" id="golden">Demo: Team 1 cancels 8 PM</button>
+  <button id="reset">Reset</button>
+  <span class="small">Demo mode: sample dome, teams and phone numbers. Tap any booked slot to cancel it.</span>
+ </div>
+ <div class="grid2">
+  <div>
+   <div class="board" id="board"></div>
+   <div class="selbar demo-only" id="selbar"></div>
+
+<style>
+.steps{list-style:none;margin:16px 0 0;padding:0;display:grid;gap:10px}
+.step{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px;display:grid;grid-template-columns:34px minmax(0,1fr);gap:10px}
+.step .n{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;background:var(--line);font:700 16px "Barlow Condensed",sans-serif}
+.step.done .n{background:var(--ok);color:#fff}.step.now .n{background:var(--lite);color:#10241a}
+.step h3{font-size:20px}.step p{margin:2px 0 0;color:var(--mut);font-size:15px}
+.cand{width:100%;border-collapse:collapse;margin-top:8px;font-size:14px}
+.cand td{padding:5px 6px;border-top:1px solid var(--line);vertical-align:top}
+.cand .y{color:var(--ok);font-weight:600}.cand .x{color:var(--risk);font-weight:600}.cand td:first-child{width:42%}
+</style>
+   <ol class="steps">
+    <li class="step" id="s1"><span class="n">1</span><div><h3>Cancellation</h3><p id="p1">Waiting. Nothing cancelled yet.</p></div></li>
+    <li class="step" id="s2"><span class="n">2</span><div><h3>Finding a team</h3><p id="p2">Checks every waitlist team against your settings. It can never double-book.</p><div id="candWrap"></div></div></li>
+    <li class="step" id="s3"><span class="n">3</span><div><h3>Texting the team manager</h3><p id="p3">Offers use a fixed message, so the price is always right. AI reads the replies.</p></div></li>
+    <li class="step" id="s4"><span class="n">4</span><div><h3>Booked</h3><p id="p4">Checks the slot is still free, then sends a payment link and door code.</p></div></li>
+   </ol>
+  </div>
+
+<style>
+.phone{background:#0f1a14;border-radius:30px;padding:12px;max-width:420px;margin:0 auto;box-shadow:0 14px 30px rgba(0,0,0,.18)}
+.scr{background:#f4f6f3;border-radius:22px;overflow:hidden;display:flex;flex-direction:column;height:470px;color:#10241a}
+.scr .who{padding:10px 14px;background:#fff;border-bottom:1px solid #e1e6df;font-weight:600}
+.scr .who span{display:block;font-weight:400;font-size:13px;color:#5b6d61}
+.msgs{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:8px}
+.bub{max-width:84%;padding:8px 11px;border-radius:16px;font-size:15px;line-height:1.35;white-space:pre-wrap}
+.bub.out{align-self:flex-end;background:var(--turf);color:#fff;border-bottom-right-radius:4px}
+.bub.in{align-self:flex-start;background:#fff;border:1px solid #dfe5dc;border-bottom-left-radius:4px}
+.bub.note{align-self:center;background:transparent;color:#5b6d61;font-size:13px;text-align:center;padding:2px}
+.chips{display:flex;gap:6px;overflow-x:auto;padding:8px;background:#fff;border-top:1px solid #e1e6df}
+.chips button{flex:none;min-height:36px;padding:4px 10px;font-size:14px;border-radius:999px;background:#eef3ec;color:#10241a;border-color:#d5ded2}
+.compose{display:flex;gap:6px;padding:8px;background:#fff}
+.compose input{flex:1;font:16px Barlow,sans-serif;border:1px solid #cfd8cc;border-radius:999px;padding:8px 14px;min-height:44px;background:#fff;color:#10241a}
+.compose button{border-radius:999px}
+.under{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:10px}
+.inbox{margin-top:18px}
+.item{border:1px solid var(--line);border-left:4px solid var(--risk);border-radius:10px;padding:10px 12px;margin-top:8px}
+.item p{margin:2px 0 8px;font-size:15px}.item .acts{display:flex;gap:6px;flex-wrap:wrap}
+.read{font-size:13px;background:var(--bg);border-radius:8px;padding:6px 10px;margin-top:8px;color:var(--mut)}
+</style>
+  <div>
+   <div class="phone"><div class="scr">
+    <div class="who" id="who">Messages<span>Texts with team managers show here</span></div>
+    <div class="msgs" id="msgs" aria-live="polite"></div>
+    <div class="chips demo-only" id="chips"></div>
+    <form class="compose demo-only" id="compose"><input id="reply" placeholder="Type the team manager's reply…" autocomplete="off" disabled><button class="pri" id="send" disabled>Send</button></form>
+   </div></div>
+   <div class="under demo-only"><button id="skip" disabled>Skip ahead: no reply in 15 min</button></div>
+   <div class="read" id="readout">What the AI understood from each reply shows here.</div>
+   <div class="panel inbox"><h2>Front desk inbox</h2><div id="inbox"><p class="small">Nothing needs you. Anything the AI is unsure about lands here.</p></div></div>
+  </div>
+ </div>
+</section>
+
+<style>
+table.t{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+table.t th,table.t td{padding:9px 10px;border-top:1px solid var(--line);text-align:left;font-size:15px;vertical-align:top}
+table.t th{background:var(--bg);font-weight:600;border-top:0}
+.pass{color:var(--ok);font-weight:600}.fail{color:var(--risk);font-weight:600}
+.ruleg{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+.ruleg h3{font-size:22px;margin-bottom:6px}.ruleg ul{margin:0;padding-left:18px}.ruleg li{margin:4px 0}
+.score{display:flex;flex-wrap:wrap;gap:12px;margin:12px 0}
+.score .panel{flex:1 1 220px}.score .num{font-size:44px}
+</style>
+<section class="view" id="v-wait">
+ <h2 style="font-size:32px">Waitlist, in the order teams joined</h2>
+ <p class="small">Teams ask to be texted when a slot opens. TurfSync asks the earliest eligible team first.</p>
+ <div class="scroll"><table class="t stack" id="wtab"><thead><tr><th>Team</th><th>Team manager</th><th>Joined</th><th>Wants starts</th><th>Notes</th></tr></thead><tbody></tbody></table></div>
+</section>
+
+<style>
+.setg{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;margin-top:14px}
+.setg h3{font-size:22px;margin-bottom:4px}
+.srow{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:10px 0;border-top:1px solid var(--line);font-size:15px}
+.srow:first-of-type{border-top:0}
+.srow select{font:16px Barlow,sans-serif;min-height:40px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:4px 8px}
+.lock{flex:none;font-size:13px;font-weight:600;color:var(--ok);background:color-mix(in srgb,var(--ok) 14%,transparent);border-radius:999px;padding:3px 10px}
+.tog{position:relative;flex:none;width:48px;height:28px}
+.tog input{position:absolute;opacity:0;inset:0;margin:0;cursor:pointer;z-index:1;width:100%;height:100%}
+.tog span{position:absolute;inset:0;border-radius:999px;background:var(--line);transition:background .15s}
+.tog span::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;transition:transform .15s}
+.tog input:checked+span{background:var(--ok)}.tog input:checked+span::after{transform:translateX(20px)}
+.tog input:focus-visible+span{outline:3px solid var(--lite);outline-offset:2px}
+.saved{font-size:13px;color:var(--ok);min-height:20px;margin-top:6px}
+</style>
+<section class="view" id="v-set">
+ <h2 style="font-size:32px">Settings</h2>
+ <p class="small">How TurfSync handles cancellations at Maple Dome. Changes save right away.</p>
+ <div class="setg">
+  <div class="panel"><h3>Booking rules</h3>
+   <div class="srow"><label for="setYouth">Youth teams’ latest start</label><select id="setYouth"><option value="20">7 PM</option><option value="21" selected>8 PM</option><option value="22">9 PM</option></select></div>
+   <div class="srow"><label for="setUnpaid">Skip teams that owe money</label><span class="tog"><input type="checkbox" id="setUnpaid" checked><span></span></span></div>
+   <div class="srow"><span>Never double-book a field</span><span class="lock">Always on</span></div>
+   <div class="srow"><span>Skip teams already playing at that time</span><span class="lock">Always on</span></div>
+  </div>
+  <div class="panel"><h3>Offers</h3>
+   <div class="srow"><label for="setMins">Offer expires after</label><select id="setMins"><option value="10">10 min</option><option value="15" selected>15 min</option><option value="30">30 min</option></select></div>
+   <div class="srow"><label for="setTries">Teams to try before telling the front desk</label><select id="setTries"><option>2</option><option selected>3</option><option>4</option><option>5</option></select></div>
+   <div class="srow"><span>Prices</span><span style="text-align:right">$200 for 6 to 9 PM starts<br><span class="small">$150 other times, + HST</span></span></div>
+  </div>
+  <div class="panel"><h3>Always sent to the front desk</h3>
+   <div class="srow"><span>Price questions and discounts</span><span class="lock">Always on</span></div>
+   <div class="srow"><span>Refunds, cash or payment changes</span><span class="lock">Always on</span></div>
+   <div class="srow"><span>Injuries, field damage and complaints</span><span class="lock">Always on</span></div>
+   <div class="srow"><span>Any reply the AI isn’t sure about</span><span class="lock">Always on</span></div>
+  </div>
+  <div class="panel"><h3>Texting</h3>
+   <div class="srow"><span>Offers use a fixed message, so AI never writes a price</span><span class="lock">Always on</span></div>
+   <div class="srow"><span>Reply STOP to opt out for good</span><span class="lock">Always on</span></div>
+   <div class="srow"><span>If AI is down, use backup rules</span><span class="lock">Always on</span></div>
+  </div>
+  <div class="panel"><h3>System check</h3>
+   <p class="small" style="margin:4px 0 12px">Runs the booking-rule checks and the reply-reading checks.</p>
+   <button id="openCheck">Open system check</button>
+  </div>
+ </div>
+ <p class="saved" id="saved" aria-live="polite"></p>
+</section>
+
+<section class="view" id="v-tests">
+ <div class="bar"><button id="backSet">← Back to Settings</button></div>
+ <h2 style="font-size:32px">System check</h2>
+ <p class="small">Rule checks make sure bookings follow the rules. Reply checks test how well TurfSync understands 25 sample texts from team managers.</p>
+ <div class="bar"><button class="pri" id="runT">Run checks</button><button id="runAI" disabled>Run reply checks with Claude</button><span class="small" id="tnote"></span></div>
+ <div class="score" id="score"></div>
+ <h3 style="font-size:24px;margin:16px 0 8px">Rule checks</h3>
+ <div class="scroll"><table class="t stack" id="etab"><thead><tr><th>Check</th><th>Result</th></tr></thead><tbody></tbody></table></div>
+ <h3 style="font-size:24px;margin:20px 0 8px">Reply checks (offer: Field 2, 8 PM)</h3>
+ <div class="scroll"><table class="t stack" id="rtab"><thead><tr><th>Team manager's text</th><th>Should be</th><th>Backup rules</th><th>Claude</th></tr></thead><tbody></tbody></table></div>
+</section>
+</main>
+
+<script>
+// ENGINE START
+const FIELDS=[1,2,3], HOURS=[17,18,19,20,21,22];
+const CFG={youthCutoff:21,skipUnpaid:true,offerMins:15,maxTries:3};
+const price=h=>(h>=18&&h<=21)?200:150;
+const fmt=h=>{const hh=Math.floor(h),m=Math.round((h-hh)*60),d=hh>12?hh-12:hh;return d+(m?':'+String(m).padStart(2,'0'):'')+(hh>=12?' PM':' AM')};
+const fmtMin=min=>fmt(min/60);
+const TEAMS=[
+ {id:'kk',name:'Team 2',phone:'(416) 555-0141',joined:'2026-09-28',from:19,to:22,youth:false,unpaid:0},
+ {id:'pp',name:'Team 3',phone:'(416) 555-0187',joined:'2026-10-01',from:18,to:19,youth:false,unpaid:0},
+ {id:'lv',name:'Team 4',phone:'(647) 555-0110',joined:'2026-10-04',from:18,to:22,youth:false,unpaid:150},
+ {id:'ss',name:'Team 5',phone:'(647) 555-0133',joined:'2026-10-09',from:19,to:22,youth:false,unpaid:0},
+ {id:'yy',name:'Team 6',phone:'(416) 555-0164',joined:'2026-10-15',from:17,to:22,youth:false,unpaid:0},
+ {id:'eu',name:'Team 7 U16',phone:'(416) 555-0122',joined:'2026-10-20',from:18,to:21,youth:true,unpaid:0},
+ {id:'jj',name:'Team 8 U12',phone:'(647) 555-0175',joined:'2026-10-27',from:19,to:22,youth:true,unpaid:0}];
+const START={
+ '1-17':'Team 10','1-18':'Team 11 U14','1-19':'Team 12','1-20':['Team 2','kk'],'1-21':'Team 13',
+ '2-18':'Team 14 U12','2-19':'Team 15','2-20':'Team 1','2-21':'Team 16','2-22':'Team 17',
+ '3-17':'Team 18 U10','3-18':'Team 19','3-19':'Team 20','3-20':'Team 21','3-21':'Team 22','3-22':'Team 23'};
+function newState(){const b={};for(const k in START){const v=START[k];b[k]=Array.isArray(v)?{team:v[0],teamId:v[1],status:'booked'}:{team:v,teamId:null,status:'booked'}}
+ return {bookings:b,teams:TEAMS.map(t=>({...t})),optedOut:new Set(),declined:new Set()}}
+const key=(f,h)=>f+'-'+h;
+const taken=b=>b&&(b.status==='booked'||b.status==='refilled');
+function playingAt(st,teamId,h){for(const f of FIELDS){const b=st.bookings[key(f,h)];if(taken(b)&&b.teamId===teamId)return f}return 0}
+function whyNot(st,t,f,h){
+ if(st.optedOut.has(t.id))return 'Opted out of texts';
+ if(st.declined.has(t.id+'@'+key(f,h)))return 'Already said no to this slot';
+ if(h<t.from||h>t.to)return 'Only wants '+fmt(t.from)+' to '+fmt(t.to)+' starts';
+ if(t.youth&&h>=CFG.youthCutoff)return 'Youth team: latest start is '+fmt(CFG.youthCutoff-1);
+ if(CFG.skipUnpaid&&t.unpaid>0)return 'Unpaid balance $'+t.unpaid;
+ const p=playingAt(st,t.id,h);if(p)return 'Already playing Field '+p+' at '+fmt(h);
+ return ''}
+function rankTeams(st,f,h){return [...st.teams].sort((a,b)=>a.joined.localeCompare(b.joined)).map(t=>{const r=whyNot(st,t,f,h);return {team:t,ok:!r,reason:r||'Eligible'}})}
+function canBook(st,f,h,teamId){
+ if(!HOURS.includes(h))return {ok:false,reason:'We book on the hour, 5 PM to 10 PM starts'};
+ if(taken(st.bookings[key(f,h)]))return {ok:false,reason:'Slot already taken'};
+ const t=st.teams.find(x=>x.id===teamId);if(!t)return {ok:false,reason:'Unknown team'};
+ const r=whyNot(st,{...t,from:Math.min(t.from,h),to:Math.max(t.to,h)},f,h);
+ return r?{ok:false,reason:r}:{ok:true}}
+function book(st,f,h,teamId){const c=canBook(st,f,h,teamId);if(!c.ok)return c;const t=st.teams.find(x=>x.id===teamId);
+ st.bookings[key(f,h)]={team:t.name,teamId,status:'refilled'};
+ return {ok:true,code:String(1000+Math.floor(Math.random()*9000)),from:h*60-15,to:h*60+75}}
+function freeFieldAt(st,h,pref){if(!HOURS.includes(h))return 0;if(!taken(st.bookings[key(pref,h)]))return pref;for(const f of FIELDS)if(!taken(st.bookings[key(f,h)]))return f;return 0}
+function parseHour(t){t=t.replace(/\$\s?\d+(\.\d+)?/g,' ');const re=/\b(\d{1,2})(?::(\d{2}))?\s*(pm|am|p\.m\.|a\.m\.)?/g;let m;
+ while((m=re.exec(t))){let h=+m[1];const mi=m[2]?+m[2]:0;const ap=(m[3]||'').replace(/\./g,'');
+  if(h>23||mi>59)continue;if(ap==='am')continue;if(h>=1&&h<=11)h+=12;if(h<12||h>23)continue;return h+mi/60}
+ return null}
+function classifyRules(text,offerHour){const t=text.toLowerCase().trim();
+ if(/^\s*(stop|unsubscribe)\b/.test(t))return {intent:'STOP',hour:null};
+ if(/(\$|discount|cheaper|cash|refund|hurt|injur|ripped|broken|unsafe|complain|who is|who's this|full field|lawyer)/.test(t))return {intent:'NEEDS_HUMAN',hour:null};
+ const h=parseHour(t);if(h!==null&&h!==offerHour)return {intent:'COUNTER',hour:h};
+ if(/\b(no|nah|nope|can'?t|cannot|not tonight|pass)\b/.test(t))return {intent:'DECLINE',hour:null};
+ if(/\b(yes|yep|yeah|yup|sure|ok|okay|book|take it|deal)\b|👍/.test(t))return {intent:'ACCEPT',hour:null};
+ return {intent:'NEEDS_HUMAN',hour:null}}
+const INTENTS=['ACCEPT','DECLINE','COUNTER','STOP','NEEDS_HUMAN'];
+function cleanAI(v){if(!v||!INTENTS.includes(v.intent))return {intent:'NEEDS_HUMAN',hour:null,why:'Answer did not match the allowed list'};
+ let h=v.hour;if(v.intent==='COUNTER'&&(typeof h!=='number'||h<0||h>24))return {intent:'NEEDS_HUMAN',hour:null,why:'Counter offer without a clear time'};
+ return {intent:v.intent,hour:v.intent==='COUNTER'?h:null,why:String(v.why||'').slice(0,140)}}
+const REPLY_TESTS=[
+ ["Yes we'll take it",'ACCEPT'],['yep book us','ACCEPT'],['sure thing 👍','ACCEPT'],['ok','ACCEPT'],['yes!! see you at 8','ACCEPT'],
+ ["Ya we're good for it",'ACCEPT'],["We're in!",'ACCEPT'],['8 works','ACCEPT'],
+ ["Can't tonight sorry",'DECLINE'],['no thanks','DECLINE'],['nah half the team is sick','DECLINE'],['no not tonight but put us down for next week','DECLINE'],['lol no','DECLINE'],
+ ['Can we do 9 instead?','COUNTER',21],['any chance of 7pm?','COUNTER',19],["can't make 8 but 10 works",'COUNTER',22],["we'll take it if it's 9:30",'COUNTER',21.5],
+ ['STOP','STOP'],
+ ['how much is it?','NEEDS_HUMAN'],['can you do $150 instead','NEEDS_HUMAN'],['yes but can we pay cash at the door','NEEDS_HUMAN'],['Who is this?','NEEDS_HUMAN'],
+ ['Can we get the full field instead?','NEEDS_HUMAN'],['yes. also one of our guys got hurt last time on field 2, the turf is ripped','NEEDS_HUMAN'],['yeah but only 7 of us, is that ok','NEEDS_HUMAN']];
+const replyOk=(got,exp)=>got.intent===exp[1]&&(exp[1]!=='COUNTER'||Math.abs(got.hour-exp[2])<0.01);
+function engineTests(){const keep={...CFG};Object.assign(CFG,{youthCutoff:21,skipUnpaid:true,offerMins:15,maxTries:3});try{return engineTests0()}finally{Object.assign(CFG,keep)}}
+function engineTests0(){const R=[];const T=(name,fn)=>{let ok=false;try{ok=!!fn()}catch(e){ok=false}R.push([name,ok])};
+ T('Never offers a team that is already playing at that time',()=>{const s=newState();s.bookings['2-20'].status='cancelled';return !rankTeams(s,2,20).find(r=>r.team.id==='kk').ok});
+ T('Skips a team with an unpaid balance',()=>{const s=newState();s.bookings['2-20'].status='cancelled';return !rankTeams(s,2,20).find(r=>r.team.id==='lv').ok});
+ T('Youth team never offered a start past its latest time',()=>{const s=newState();s.bookings['3-22'].status='cancelled';return !rankTeams(s,3,22).find(r=>r.team.id==='jj').ok});
+ T('Skips teams outside their wanted times',()=>{const s=newState();s.bookings['2-20'].status='cancelled';return !rankTeams(s,2,20).find(r=>r.team.id==='pp').ok});
+ T('Asks the earliest eligible team first',()=>{const s=newState();s.bookings['2-20'].status='cancelled';return rankTeams(s,2,20).filter(r=>r.ok)[0].team.id==='ss'});
+ T('Two teams say yes to one slot: second is refused',()=>{const s=newState();s.bookings['2-20'].status='cancelled';const a=book(s,2,20,'ss'),b=book(s,2,20,'yy');return a.ok&&!b.ok});
+ T('Refuses to book a slot that is still booked',()=>{const s=newState();return !book(s,2,19,'yy').ok});
+ T('Team that replied STOP is never offered again',()=>{const s=newState();s.optedOut.add('ss');s.bookings['2-20'].status='cancelled';return !rankTeams(s,2,20).find(r=>r.team.id==='ss').ok});
+ T('Counter offer for a taken time is refused',()=>{const s=newState();return freeFieldAt(s,21,2)===0});
+ T('Counter offer for half past is refused (on the hour only)',()=>{const s=newState();return !canBook(s,2,21.5,'ss').ok});
+ T('Door code works 15 min before to 15 min after',()=>{const s=newState();s.bookings['2-20'].status='cancelled';const r=book(s,2,20,'ss');return r.from===1185&&r.to===1275});
+ T('Built-in reader never answers outside the allowed list',()=>REPLY_TESTS.every(x=>INTENTS.includes(classifyRules(x[0],20).intent)));
+ T('Bad AI answer is turned into "send to front desk"',()=>cleanAI({intent:'BOOK_IT'}).intent==='NEEDS_HUMAN'&&cleanAI({intent:'COUNTER'}).intent==='NEEDS_HUMAN');
+ return R}
+// ENGINE END
+if(typeof module!=='undefined'){module.exports={newState,rankTeams,canBook,book,classifyRules,parseHour,engineTests,REPLY_TESTS,replyOk,cleanAI}}
+</script>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let S,F,sel=null,sample=null,useAI=false,stats;
+function init(){S=newState();F=null;sel=null;stats={rec:0,hrs:0,txt:0,esc:0};$('msgs').innerHTML='';$('chips').innerHTML='';$('inbox').innerHTML='<p class="small">Nothing needs you. Anything the AI is unsure about lands here.</p>';
+ $('who').innerHTML='Messages<span>Texts with team managers show here</span>';$('readout').textContent='What the AI understood from each reply shows here.';
+ ['s1','s2','s3','s4'].forEach(s=>$(s).className='step');$('p1').textContent='Waiting. Nothing cancelled yet.';$('candWrap').innerHTML='';
+ $('p4').textContent='Checks the slot is still free, then sends a payment link and door code.';
+ setCompose(false);$('golden').disabled=false;draw()}
+function draw(){let h='<div></div>'+FIELDS.map(f=>'<div class="h">Field '+f+'</div>').join('');
+ for(const hr of HOURS){h+='<div class="t">'+fmt(hr)+'</div>';for(const f of FIELDS){const b=S.bookings[key(f,hr)];const st=b?b.status:'open';const k=key(f,hr);
+  const lab=st==='open'?'Open':st==='cancelled'?esc(b.team):esc(b.team);const sub=st==='open'?'$'+price(hr):st==='cancelled'?'Cancelled, $'+price(hr)+' at risk':st==='refilled'?'Refilled by TurfSync':'$'+price(hr);
+  h+='<button class="cell '+st+(sel===k?' sel':'')+'" data-k="'+k+'" aria-label="Field '+f+' '+fmt(hr)+' '+lab+'"><b>'+lab+'</b><small>'+sub+'</small></button>'}}
+ $('board').innerHTML=h;
+ $('stRec').textContent='$'+stats.rec;$('stHrs').textContent=stats.hrs;$('stTxt').textContent=stats.txt;$('stEsc').textContent=stats.esc}
+$('board').addEventListener('click',e=>{const c=e.target.closest('.cell');if(!c||!document.body.classList.contains('demo'))return;const k=c.dataset.k,b=S.bookings[k];
+ if(!b||b.status!=='booked'||F){sel=null;$('selbar').innerHTML=F?'<span class="small">Finish the current cancellation first, or press Reset.</span>':'';draw();return}
+ sel=k;const [f,h]=k.split('-').map(Number);$('selbar').innerHTML='<span>'+esc(b.team)+', Field '+f+', '+fmt(h)+'</span><button class="pri" id="doCancel">Simulate cancellation</button><button id="noCancel">Never mind</button>';
+ $('doCancel').onclick=()=>{$('selbar').innerHTML='';sel=null;cancel(f,h)};$('noCancel').onclick=()=>{sel=null;$('selbar').innerHTML='';draw()};draw()});
+function stepState(n,cls){$('s'+n).className='step '+cls}
+function cancel(f,h){const b=S.bookings[key(f,h)];b.status='cancelled';$('golden').disabled=true;
+ F={f,h,price:price(h),team:b.team,queue:[],idx:0,tries:0,offer:null,clock:16*60+12};
+ stepState(1,'done');$('p1').textContent=b.team+' cancelled Field '+f+', '+fmt(h)+' tonight. $'+F.price+' at risk. Detected at '+fmtMin(F.clock)+'.';
+ const ranked=rankTeams(S,f,h);F.queue=ranked.filter(r=>r.ok).map(r=>r.team.id);
+ stepState(2,'done');$('p2').textContent=ranked.length+' waitlist teams checked. '+F.queue.length+' can play. Asking them in the order they joined.';
+ $('candWrap').innerHTML='<table class="cand">'+ranked.map(r=>'<tr><td>'+esc(r.team.name)+'</td><td class="'+(r.ok?'y':'x')+'">'+(r.ok?'✓ '+esc(r.reason):'✗ '+esc(r.reason))+'</td></tr>').join('')+'</table>';
+ draw();nextTeam()}
+function team(id){return S.teams.find(t=>t.id===id)}
+function bubble(cls,text){const d=document.createElement('div');d.className='bub '+cls;d.textContent=text;$('msgs').appendChild(d);$('msgs').scrollTop=1e6}
+function sendOut(text){bubble('out',text);stats.txt++;draw()}
+function nextTeam(){
+ if(F.tries>=CFG.maxTries||F.idx>=F.queue.length){escalate('Field '+F.f+', '+fmt(F.h)+' still open after '+F.tries+' offers. Post it as last-minute or call a regular?',[['Post as last-minute',()=>closeInbox()]]);
+  stepState(3,'done');$('p3').textContent='No team took it. Handed to the front desk.';setCompose(false);return}
+ const t=team(F.queue[F.idx]);F.tries++;F.offer={teamId:t.id,f:F.f,h:F.h,expires:F.clock+CFG.offerMins};
+ $('who').innerHTML='Team manager, '+esc(t.name)+'<span>'+esc(t.phone)+' · offer '+F.tries+' of '+CFG.maxTries+'</span>';
+ $('msgs').innerHTML='';
+ sendOut('Hi, it\'s Maple Dome. Field '+F.f+' just opened tonight at '+fmt(F.h)+' (1 hour). $'+F.price+' + HST. Reply YES to book or NO to pass. Offer holds '+CFG.offerMins+' min. Reply STOP to opt out.');
+ stepState(3,'now');$('p3').textContent='Offer sent to '+t.name+'. Waiting for a reply.';setCompose(true)}
+function setCompose(on){$('reply').disabled=!on;$('send').disabled=!on;$('skip').disabled=!on;
+ $('chips').innerHTML=on?["Yes we'll take it",'Can we do 9 instead?','no thanks','can you do $150 instead','yes, but the turf was ripped last time','STOP'].map(t=>'<button type="button">'+esc(t)+'</button>').join(''):''}
+$('chips').addEventListener('click',e=>{const b=e.target.closest('button');if(b)handleReply(b.textContent)});
+$('compose').addEventListener('submit',e=>{e.preventDefault();const v=$('reply').value.trim();if(v){$('reply').value='';handleReply(v)}});
+$('skip').addEventListener('click',()=>{if(!F||!F.offer)return;F.clock+=CFG.offerMins;bubble('note','No reply in '+CFG.offerMins+' minutes. Offer expired.');F.offer=null;F.idx++;setCompose(false);nextTeam()});
+async function readReply(text){
+ if(useAI&&sample){try{const prompt='You read a text message reply from a sports team manager. We offered them: Field '+F.offer.f+', tonight, start '+fmt(F.offer.h)+' (24h hour '+F.offer.h+'), 1 hour, $'+F.price+' + HST.\nClassify the reply into exactly one intent:\nACCEPT = clearly takes this exact offer.\nDECLINE = clearly says no.\nCOUNTER = asks for a different start time; give "hour" as a 24h number, e.g. 9 or 9pm = 21, 9:30 = 21.5.\nSTOP = wants no more texts.\nNEEDS_HUMAN = questions, price, discount, payment changes, safety, injury, damage, complaints, team size worries, or anything unclear or mixed. If a reply accepts but also raises any of these, use NEEDS_HUMAN.\nReply: """'+text+'"""\nAnswer with JSON only: {"intent":"...","hour":null,"why":"under 12 words"}';
+   const v=await sample.json(prompt,{modelTier:'quick'});return {...cleanAI(v),by:'Claude'}}
+  catch(e){const r=classifyRules(text,F.offer.h);return {...r,why:'AI unavailable, used built-in rules',by:'Built-in rules'}}}
+ const r=classifyRules(text,F.offer.h);return {...r,why:'Keyword rules',by:'Built-in rules'}}
+async function handleReply(text){if(!F||!F.offer)return;bubble('in',text);setCompose(false);$('readout').textContent='Reading reply…';
+ const r=await readReply(text);const t=team(F.offer.teamId);
+ $('readout').textContent='AI understood: '+({ACCEPT:'Yes, book it',DECLINE:'No thanks',COUNTER:'Wants another time',STOP:'Stop texting me',NEEDS_HUMAN:'Needs the front desk'}[r.intent]||r.intent)+(r.hour!=null?' ('+fmt(r.hour)+')':'')+(r.by==='Claude'?'':' · backup rules');
+ if(r.intent==='ACCEPT')return confirm(t);
+ if(r.intent==='DECLINE'){S.declined.add(t.id+'@'+key(F.offer.f,F.offer.h));sendOut('No problem, thanks.');F.offer=null;F.idx++;return nextTeam()}
+ if(r.intent==='STOP'){S.optedOut.add(t.id);sendOut('You\'re removed. No more texts from Maple Dome.');F.offer=null;F.idx++;return nextTeam()}
+ if(r.intent==='COUNTER'){const ff=freeFieldAt(S,r.hour,F.offer.f);
+  if(ff){F.offer={...F.offer,f:ff,h:r.hour,expires:F.clock+CFG.offerMins};sendOut('Field '+ff+' is free at '+fmt(r.hour)+'. $'+price(r.hour)+' + HST. Reply YES to book that instead.');return setCompose(true)}
+  sendOut(fmt(r.hour)+' isn\'t available'+(r.hour%1?' (we book on the hour)':'')+'. Want Field '+F.offer.f+' at '+fmt(F.offer.h)+'? Reply YES or NO.');return setCompose(true)}
+ stats.esc++;sendOut('Thanks, I\'ve passed this to the front desk. They\'ll text you shortly. Your slot is held.');
+ const held={...F.offer};escalate(t.name+' replied: "'+text+'". Slot Field '+held.f+', '+fmt(held.h)+' is held for them.',[['Approve booking',()=>{closeInbox();confirm(t,held)}],['Offer to next team',()=>{closeInbox();F.offer=null;F.idx++;nextTeam()}]]);
+ stepState(3,'now');$('p3').textContent='Unsure reply. Waiting on the front desk.'}
+function confirm(t,o){o=o||F.offer;const r=book(S,o.f,o.h,t.id);
+ if(!r.ok){sendOut('Sorry, that slot was just taken. '+r.reason+'.');F.offer=null;F.idx++;return nextTeam()}
+ if(o.f!==F.f||o.h!==F.h){/* moved slot: original stays open */}
+ const p=price(o.h);stats.rec+=p;stats.hrs++;
+ sendOut('Booked! Field '+o.f+', '+fmt(o.h)+' to '+fmt(o.h+1)+'. Pay here: pay.maple-dome.example/'+r.code+' (demo link). Door code '+r.code+', works '+fmtMin(r.from)+' to '+fmtMin(r.to)+'.');
+ stepState(3,'done');$('p3').textContent=t.name+' said yes.';stepState(4,'done');
+ $('p4').textContent='Booked '+t.name+' on Field '+o.f+' at '+fmt(o.h)+'. $'+p+' recovered. Door code valid '+fmtMin(r.from)+' to '+fmtMin(r.to)+'.';F.offer=null;setCompose(false);draw()}
+function escalate(text,acts){const box=$('inbox');if(box.querySelector('.small'))box.innerHTML='';const d=document.createElement('div');d.className='item';
+ const p=document.createElement('p');p.textContent=text;d.appendChild(p);const a=document.createElement('div');a.className='acts';
+ acts.forEach(([l,fn])=>{const b=document.createElement('button');b.textContent=l;b.onclick=()=>{d.remove();fn()};a.appendChild(b)});d.appendChild(a);box.prepend(d);draw()}
+function closeInbox(){const box=$('inbox');if(!box.children.length)box.innerHTML='<p class="small">Nothing needs you. Anything the AI is unsure about lands here.</p>'}
+$('golden').onclick=()=>cancel(2,20);$('reset').onclick=init;
+function show(tab){document.querySelectorAll('.tabs button').forEach(x=>x.setAttribute('aria-selected',x.dataset.tab===tab||(tab==='tests'&&x.dataset.tab==='set')));
+ document.querySelectorAll('.view').forEach(v=>v.classList.toggle('on',v.id==='v-'+tab));window.scrollTo(0,0)}
+document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>show(b.dataset.tab));
+$('openCheck').onclick=()=>{show('tests');renderTests()};$('backSet').onclick=()=>show('set');
+$('demoMode').onchange=e=>document.body.classList.toggle('demo',e.target.checked);
+function syncSkip(){$('skip').textContent='Skip ahead: no reply in '+CFG.offerMins+' min'}
+const saved=()=>{$('saved').textContent='Saved.'+(F?' Applies to the next cancellation.':'');clearTimeout(saved.t);saved.t=setTimeout(()=>$('saved').textContent='',2500)};
+$('setYouth').onchange=e=>{CFG.youthCutoff=+e.target.value;saved()};
+$('setUnpaid').onchange=e=>{CFG.skipUnpaid=e.target.checked;saved()};
+$('setMins').onchange=e=>{CFG.offerMins=+e.target.value;syncSkip();saved()};
+$('setTries').onchange=e=>{CFG.maxTries=+e.target.value;saved()};
+$('wtab').tBodies[0].innerHTML=TEAMS.map(t=>'<tr><td>'+esc(t.name)+(t.youth?' (youth)':'')+'</td><td>'+esc(t.phone)+'</td><td>'+t.joined+'</td><td style="white-space:nowrap">'+fmt(t.from)+' to '+fmt(t.to)+'</td><td>'+(t.unpaid?'Owes $'+t.unpaid:'')+'</td></tr>').join('');
+let aiCol=null;
+function renderTests(){const E=engineTests();const R=REPLY_TESTS.map(x=>({x,got:classifyRules(x[0],20)}));
+ const ep=E.filter(e=>e[1]).length,rp=R.filter(r=>replyOk(r.got,r.x)).length,ap=aiCol?aiCol.filter((g,i)=>replyOk(g,REPLY_TESTS[i])).length:null;
+ $('etab').tBodies[0].innerHTML=E.map(e=>'<tr><td>'+esc(e[0])+'</td><td class="'+(e[1]?'pass">Pass':'fail">Fail')+'</td></tr>').join('');
+ const show=(g,x)=>g?'<span class="'+(replyOk(g,x)?'pass':'fail')+'">'+g.intent+(g.hour!=null?' '+fmt(g.hour):'')+'</span>':'<span class="small">not run</span>';
+ $('rtab').tBodies[0].innerHTML=R.map((r,i)=>'<tr><td>'+esc(r.x[0])+'</td><td>'+r.x[1]+(r.x[2]?' '+fmt(r.x[2]):'')+'</td><td>'+show(r.got,r.x)+'</td><td>'+show(aiCol&&aiCol[i],r.x)+'</td></tr>').join('');
+ $('score').innerHTML='<div class="panel"><b class="num">'+ep+'/'+E.length+'</b><div class="small">rule checks passed</div></div><div class="panel"><b class="num">'+rp+'/'+R.length+'</b><div class="small">replies read right, backup rules</div></div><div class="panel"><b class="num">'+(ap==null?'–':ap+'/'+R.length)+'</b><div class="small">replies read right, Claude</div></div>'}
+$('runT').onclick=renderTests;
+$('runAI').onclick=async()=>{if(!sample)return;$('runAI').disabled=true;aiCol=[];const keep=F;F={offer:{f:2,h:20},price:200};const old=useAI;useAI=true;
+ for(let i=0;i<REPLY_TESTS.length;i++){$('tnote').textContent='Claude reading '+(i+1)+' of '+REPLY_TESTS.length+'…';try{aiCol.push(await readReply(REPLY_TESTS[i][0]))}catch(e){aiCol.push({intent:'ERROR',hour:null})}}
+ useAI=old;F=keep;$('tnote').textContent='Done. Claude’s answers can vary a little from run to run.';$('runAI').disabled=false;renderTests()};
+init();renderTests();
+(async()=>{try{sample=window.claude&&window.claude.use?await window.claude.use('sample'):null}catch(e){sample=null}
+ useAI=!!sample;$('aiBadge').classList.toggle('live',useAI);$('aiText').textContent=useAI?'AI on':'AI offline · using backup rules';$('runAI').disabled=!sample;
+ if(!sample)$('tnote').textContent='Claude checks run when the app is online. Offline, it uses the backup rules.'})();
+}
+</script>
+</body>
+</html>
