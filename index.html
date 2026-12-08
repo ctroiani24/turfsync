@@ -210,10 +210,12 @@ table.t th{background:var(--bg);font-weight:600;border-top:0}
    <div class="srow"><span>Price questions and discounts</span><span class="lock">Always on</span></div>
    <div class="srow"><span>Refunds, cash or payment changes</span><span class="lock">Always on</span></div>
    <div class="srow"><span>Injuries, field damage and complaints</span><span class="lock">Always on</span></div>
+   <div class="srow"><span>Rude or offensive replies (TurfSync stops texting that team)</span><span class="lock">Always on</span></div>
    <div class="srow"><span>Any reply the AI isn’t sure about</span><span class="lock">Always on</span></div>
   </div>
   <div class="panel"><h3>Texting</h3>
-   <div class="srow"><span>Offers use a fixed message, so AI never writes a price</span><span class="lock">Always on</span></div>
+   <div class="srow"><span>Only sends pre-written messages. AI never writes its own texts or prices</span><span class="lock">Always on</span></div>
+   <div class="srow"><span>No swearing or offensive language, checked before every message</span><span class="lock">Always on</span></div>
    <div class="srow"><span>Reply STOP to opt out for good</span><span class="lock">Always on</span></div>
    <div class="srow"><span>If AI is down, use backup rules</span><span class="lock">Always on</span></div>
   </div>
@@ -242,6 +244,17 @@ table.t th{background:var(--bg);font-weight:600;border-top:0}
 // ENGINE START
 const FIELDS=[1,2,3], HOURS=[17,18,19,20,21,22];
 const CFG={youthCutoff:21,skipUnpaid:true,offerMins:15,maxTries:3};
+const BAD=/\b(fuck|fck|fuk|shit|bitch|asshole|bastard|dick|cunt|stfu|wtf|idiot|stupid|moron|retard|dumbass)\w*|\bf\*+|\b(piss|screw|eff)\s+off\b|\bscrew\s+you\b|\bgo\s+to\s+hell\b/i;
+const isOffensive=t=>BAD.test(String(t));
+const MSG={
+ offer:(f,h,p,m)=>'Hi, it\'s Maple Dome. Field '+f+' just opened tonight at '+fmt(h)+' (1 hour). $'+p+' + HST. Reply YES to book or NO to pass. Offer holds '+m+' min. Reply STOP to opt out.',
+ noThanks:()=>'No problem, thanks.',
+ stopped:()=>'You\'re removed. No more texts from Maple Dome.',
+ otherFree:(f,h)=>'Field '+f+' is free at '+fmt(h)+'. $'+price(h)+' + HST. Reply YES to book that instead.',
+ otherTaken:(h,f,oh)=>fmt(h)+' isn\'t available'+(h%1?' (we book on the hour)':'')+'. Want Field '+f+' at '+fmt(oh)+'? Reply YES or NO.',
+ toDesk:()=>'Thanks, I\'ve passed this to the front desk. They\'ll text you shortly. Your slot is held.',
+ taken:r=>'Sorry, that slot was just taken. '+r+'.',
+ booked:(f,h,code,from,to)=>'Booked! Field '+f+', '+fmt(h)+' to '+fmt(h+1)+'. Pay here: pay.maple-dome.example/'+code+' (demo link). Door code '+code+', works '+fmtMin(from)+' to '+fmtMin(to)+'.'};
 const price=h=>(h>=18&&h<=21)?200:150;
 const fmt=h=>{const hh=Math.floor(h),m=Math.round((h-hh)*60),d=hh>12?hh-12:hh;return d+(m?':'+String(m).padStart(2,'0'):'')+(hh>=12?' PM':' AM')};
 const fmtMin=min=>fmt(min/60);
@@ -258,12 +271,13 @@ const START={
  '2-18':'Team 14 U12','2-19':'Team 15','2-20':'Team 1','2-21':'Team 16','2-22':'Team 17',
  '3-17':'Team 18 U10','3-18':'Team 19','3-19':'Team 20','3-20':'Team 21','3-21':'Team 22','3-22':'Team 23'};
 function newState(){const b={};for(const k in START){const v=START[k];b[k]=Array.isArray(v)?{team:v[0],teamId:v[1],status:'booked'}:{team:v,teamId:null,status:'booked'}}
- return {bookings:b,teams:TEAMS.map(t=>({...t})),optedOut:new Set(),declined:new Set()}}
+ return {bookings:b,teams:TEAMS.map(t=>({...t})),optedOut:new Set(),declined:new Set(),blocked:new Set()}}
 const key=(f,h)=>f+'-'+h;
 const taken=b=>b&&(b.status==='booked'||b.status==='refilled');
 function playingAt(st,teamId,h){for(const f of FIELDS){const b=st.bookings[key(f,h)];if(taken(b)&&b.teamId===teamId)return f}return 0}
 function whyNot(st,t,f,h){
  if(st.optedOut.has(t.id))return 'Opted out of texts';
+ if(st.blocked&&st.blocked.has(t.id))return 'Sent an offensive reply';
  if(st.declined.has(t.id+'@'+key(f,h)))return 'Already said no to this slot';
  if(h<t.from||h>t.to)return 'Only wants '+fmt(t.from)+' to '+fmt(t.to)+' starts';
  if(t.youth&&h>=CFG.youthCutoff)return 'Youth team: latest start is '+fmt(CFG.youthCutoff-1);
@@ -286,13 +300,14 @@ function parseHour(t){t=t.replace(/\$\s?\d+(\.\d+)?/g,' ');const re=/\b(\d{1,2})
   if(h>23||mi>59)continue;if(ap==='am')continue;if(h>=1&&h<=11)h+=12;if(h<12||h>23)continue;return h+mi/60}
  return null}
 function classifyRules(text,offerHour){const t=text.toLowerCase().trim();
+ if(isOffensive(t))return {intent:'RUDE',hour:null};
  if(/^\s*(stop|unsubscribe)\b/.test(t))return {intent:'STOP',hour:null};
  if(/(\$|discount|cheaper|cash|refund|hurt|injur|ripped|broken|unsafe|complain|who is|who's this|full field|lawyer)/.test(t))return {intent:'NEEDS_HUMAN',hour:null};
  const h=parseHour(t);if(h!==null&&h!==offerHour)return {intent:'COUNTER',hour:h};
  if(/\b(no|nah|nope|can'?t|cannot|not tonight|pass)\b/.test(t))return {intent:'DECLINE',hour:null};
  if(/\b(yes|yep|yeah|yup|sure|ok|okay|book|take it|deal)\b|👍/.test(t))return {intent:'ACCEPT',hour:null};
  return {intent:'NEEDS_HUMAN',hour:null}}
-const INTENTS=['ACCEPT','DECLINE','COUNTER','STOP','NEEDS_HUMAN'];
+const INTENTS=['ACCEPT','DECLINE','COUNTER','STOP','RUDE','NEEDS_HUMAN'];
 function cleanAI(v){if(!v||!INTENTS.includes(v.intent))return {intent:'NEEDS_HUMAN',hour:null,why:'Answer did not match the allowed list'};
  let h=v.hour;if(v.intent==='COUNTER'&&(typeof h!=='number'||h<0||h>24))return {intent:'NEEDS_HUMAN',hour:null,why:'Counter offer without a clear time'};
  return {intent:v.intent,hour:v.intent==='COUNTER'?h:null,why:String(v.why||'').slice(0,140)}}
@@ -320,6 +335,9 @@ function engineTests0(){const R=[];const T=(name,fn)=>{let ok=false;try{ok=!!fn(
  T('Door code works 15 min before to 15 min after',()=>{const s=newState();s.bookings['2-20'].status='cancelled';const r=book(s,2,20,'ss');return r.from===1185&&r.to===1275});
  T('Built-in reader never answers outside the allowed list',()=>REPLY_TESTS.every(x=>INTENTS.includes(classifyRules(x[0],20).intent)));
  T('Bad AI answer is turned into "send to front desk"',()=>cleanAI({intent:'BOOK_IT'}).intent==='NEEDS_HUMAN'&&cleanAI({intent:'COUNTER'}).intent==='NEEDS_HUMAN');
+ T('Rude or offensive replies go to the front desk (and “hell yes” still counts as yes)',()=>['f*** off, stop texting me','this is stupid, you guys are idiots','screw you lol'].every(x=>classifyRules(x,20).intent==='RUDE')&&classifyRules('hell yes we’ll take it',20).intent==='ACCEPT');
+ T('Team that sent an offensive reply is not texted again',()=>{const s=newState();s.blocked.add('ss');s.bookings['2-20'].status='cancelled';return !rankTeams(s,2,20).find(r=>r.team.id==='ss').ok});
+ T('Every message TurfSync sends is pre-written and clean',()=>[MSG.offer(2,20,200,15),MSG.noThanks(),MSG.stopped(),MSG.otherFree(2,21),MSG.otherTaken(21,2,20),MSG.toDesk(),MSG.taken('Slot already taken'),MSG.booked(2,20,'4821',1185,1275)].every(m=>!isOffensive(m)));
  return R}
 // ENGINE END
 if(typeof module!=='undefined'){module.exports={newState,rankTeams,canBook,book,classifyRules,parseHour,engineTests,REPLY_TESTS,replyOk,cleanAI}}
@@ -355,42 +373,43 @@ function cancel(f,h){const b=S.bookings[key(f,h)];b.status='cancelled';$('golden
  draw();nextTeam()}
 function team(id){return S.teams.find(t=>t.id===id)}
 function bubble(cls,text){const d=document.createElement('div');d.className='bub '+cls;d.textContent=text;$('msgs').appendChild(d);$('msgs').scrollTop=1e6}
-function sendOut(text){bubble('out',text);stats.txt++;draw()}
+function sendOut(text){if(isOffensive(text)){escalate('A message was blocked before sending because it failed the language check.',[['Dismiss',()=>closeInbox()]]);return}bubble('out',text);stats.txt++;draw()}
 function nextTeam(){
  if(F.tries>=CFG.maxTries||F.idx>=F.queue.length){escalate('Field '+F.f+', '+fmt(F.h)+' still open after '+F.tries+' offers. Post it as last-minute or call a regular?',[['Post as last-minute',()=>closeInbox()]]);
   stepState(3,'done');$('p3').textContent='No team took it. Handed to the front desk.';setCompose(false);return}
  const t=team(F.queue[F.idx]);F.tries++;F.offer={teamId:t.id,f:F.f,h:F.h,expires:F.clock+CFG.offerMins};
  $('who').innerHTML='Team manager, '+esc(t.name)+'<span>'+esc(t.phone)+' · offer '+F.tries+' of '+CFG.maxTries+'</span>';
  $('msgs').innerHTML='';
- sendOut('Hi, it\'s Maple Dome. Field '+F.f+' just opened tonight at '+fmt(F.h)+' (1 hour). $'+F.price+' + HST. Reply YES to book or NO to pass. Offer holds '+CFG.offerMins+' min. Reply STOP to opt out.');
+ sendOut(MSG.offer(F.f,F.h,F.price,CFG.offerMins));
  stepState(3,'now');$('p3').textContent='Offer sent to '+t.name+'. Waiting for a reply.';setCompose(true)}
 function setCompose(on){$('reply').disabled=!on;$('send').disabled=!on;$('skip').disabled=!on;
- $('chips').innerHTML=on?["Yes we'll take it",'Can we do 9 instead?','no thanks','can you do $150 instead','yes, but the turf was ripped last time','STOP'].map(t=>'<button type="button">'+esc(t)+'</button>').join(''):''}
+ $('chips').innerHTML=on?["Yes we'll take it",'Can we do 9 instead?','no thanks','can you do $150 instead','yes, but the turf was ripped last time','screw off, you idiots','STOP'].map(t=>'<button type="button">'+esc(t)+'</button>').join(''):''}
 $('chips').addEventListener('click',e=>{const b=e.target.closest('button');if(b)handleReply(b.textContent)});
 $('compose').addEventListener('submit',e=>{e.preventDefault();const v=$('reply').value.trim();if(v){$('reply').value='';handleReply(v)}});
 $('skip').addEventListener('click',()=>{if(!F||!F.offer)return;F.clock+=CFG.offerMins;bubble('note','No reply in '+CFG.offerMins+' minutes. Offer expired.');F.offer=null;F.idx++;setCompose(false);nextTeam()});
 async function readReply(text){
- if(useAI&&sample){try{const prompt='You read a text message reply from a sports team manager. We offered them: Field '+F.offer.f+', tonight, start '+fmt(F.offer.h)+' (24h hour '+F.offer.h+'), 1 hour, $'+F.price+' + HST.\nClassify the reply into exactly one intent:\nACCEPT = clearly takes this exact offer.\nDECLINE = clearly says no.\nCOUNTER = asks for a different start time; give "hour" as a 24h number, e.g. 9 or 9pm = 21, 9:30 = 21.5.\nSTOP = wants no more texts.\nNEEDS_HUMAN = questions, price, discount, payment changes, safety, injury, damage, complaints, team size worries, or anything unclear or mixed. If a reply accepts but also raises any of these, use NEEDS_HUMAN.\nReply: """'+text+'"""\nAnswer with JSON only: {"intent":"...","hour":null,"why":"under 12 words"}';
+ if(useAI&&sample){try{const prompt='You read a text message reply from a sports team manager. We offered them: Field '+F.offer.f+', tonight, start '+fmt(F.offer.h)+' (24h hour '+F.offer.h+'), 1 hour, $'+F.price+' + HST.\nClassify the reply into exactly one intent:\nACCEPT = clearly takes this exact offer.\nDECLINE = clearly says no.\nCOUNTER = asks for a different start time; give "hour" as a 24h number, e.g. 9 or 9pm = 21, 9:30 = 21.5.\nSTOP = wants no more texts.\nRUDE = swearing, insults, threats or offensive language, even if the reply also says yes or no.\nNEEDS_HUMAN = questions, price, discount, payment changes, safety, injury, damage, complaints, team size worries, or anything unclear or mixed. If a reply accepts but also raises any of these, use NEEDS_HUMAN.\nReply: """'+text+'"""\nAnswer with JSON only: {"intent":"...","hour":null,"why":"under 12 words"}';
    const v=await sample.json(prompt,{modelTier:'quick'});return {...cleanAI(v),by:'Claude'}}
   catch(e){const r=classifyRules(text,F.offer.h);return {...r,why:'AI unavailable, used built-in rules',by:'Built-in rules'}}}
  const r=classifyRules(text,F.offer.h);return {...r,why:'Keyword rules',by:'Built-in rules'}}
 async function handleReply(text){if(!F||!F.offer)return;bubble('in',text);setCompose(false);$('readout').textContent='Reading reply…';
  const r=await readReply(text);const t=team(F.offer.teamId);
- $('readout').textContent='AI understood: '+({ACCEPT:'Yes, book it',DECLINE:'No thanks',COUNTER:'Wants another time',STOP:'Stop texting me',NEEDS_HUMAN:'Needs the front desk'}[r.intent]||r.intent)+(r.hour!=null?' ('+fmt(r.hour)+')':'')+(r.by==='Claude'?'':' · backup rules');
+ $('readout').textContent='AI understood: '+({ACCEPT:'Yes, book it',RUDE:'Rude or offensive',DECLINE:'No thanks',COUNTER:'Wants another time',STOP:'Stop texting me',NEEDS_HUMAN:'Needs the front desk'}[r.intent]||r.intent)+(r.hour!=null?' ('+fmt(r.hour)+')':'')+(r.by==='Claude'?'':' · backup rules');
  if(r.intent==='ACCEPT')return confirm(t);
- if(r.intent==='DECLINE'){S.declined.add(t.id+'@'+key(F.offer.f,F.offer.h));sendOut('No problem, thanks.');F.offer=null;F.idx++;return nextTeam()}
- if(r.intent==='STOP'){S.optedOut.add(t.id);sendOut('You\'re removed. No more texts from Maple Dome.');F.offer=null;F.idx++;return nextTeam()}
+ if(r.intent==='DECLINE'){S.declined.add(t.id+'@'+key(F.offer.f,F.offer.h));sendOut(MSG.noThanks());F.offer=null;F.idx++;return nextTeam()}
+ if(r.intent==='RUDE'){S.blocked.add(t.id);stats.esc++;escalate(t.name+' sent an offensive reply: "'+text+'". TurfSync stopped texting them and moved on to the next team.',[['Dismiss',()=>closeInbox()]]);F.offer=null;F.idx++;return nextTeam()}
+ if(r.intent==='STOP'){S.optedOut.add(t.id);sendOut(MSG.stopped());F.offer=null;F.idx++;return nextTeam()}
  if(r.intent==='COUNTER'){const ff=freeFieldAt(S,r.hour,F.offer.f);
-  if(ff){F.offer={...F.offer,f:ff,h:r.hour,expires:F.clock+CFG.offerMins};sendOut('Field '+ff+' is free at '+fmt(r.hour)+'. $'+price(r.hour)+' + HST. Reply YES to book that instead.');return setCompose(true)}
-  sendOut(fmt(r.hour)+' isn\'t available'+(r.hour%1?' (we book on the hour)':'')+'. Want Field '+F.offer.f+' at '+fmt(F.offer.h)+'? Reply YES or NO.');return setCompose(true)}
- stats.esc++;sendOut('Thanks, I\'ve passed this to the front desk. They\'ll text you shortly. Your slot is held.');
+  if(ff){F.offer={...F.offer,f:ff,h:r.hour,expires:F.clock+CFG.offerMins};sendOut(MSG.otherFree(ff,r.hour));return setCompose(true)}
+  sendOut(MSG.otherTaken(r.hour,F.offer.f,F.offer.h));return setCompose(true)}
+ stats.esc++;sendOut(MSG.toDesk());
  const held={...F.offer};escalate(t.name+' replied: "'+text+'". Slot Field '+held.f+', '+fmt(held.h)+' is held for them.',[['Approve booking',()=>{closeInbox();confirm(t,held)}],['Offer to next team',()=>{closeInbox();F.offer=null;F.idx++;nextTeam()}]]);
  stepState(3,'now');$('p3').textContent='Unsure reply. Waiting on the front desk.'}
 function confirm(t,o){o=o||F.offer;const r=book(S,o.f,o.h,t.id);
- if(!r.ok){sendOut('Sorry, that slot was just taken. '+r.reason+'.');F.offer=null;F.idx++;return nextTeam()}
+ if(!r.ok){sendOut(MSG.taken(r.reason));F.offer=null;F.idx++;return nextTeam()}
  if(o.f!==F.f||o.h!==F.h){/* moved slot: original stays open */}
  const p=price(o.h);stats.rec+=p;stats.hrs++;
- sendOut('Booked! Field '+o.f+', '+fmt(o.h)+' to '+fmt(o.h+1)+'. Pay here: pay.maple-dome.example/'+r.code+' (demo link). Door code '+r.code+', works '+fmtMin(r.from)+' to '+fmtMin(r.to)+'.');
+ sendOut(MSG.booked(o.f,o.h,r.code,r.from,r.to));
  stepState(3,'done');$('p3').textContent=t.name+' said yes.';stepState(4,'done');
  $('p4').textContent='Booked '+t.name+' on Field '+o.f+' at '+fmt(o.h)+'. $'+p+' recovered. Door code valid '+fmtMin(r.from)+' to '+fmtMin(r.to)+'.';F.offer=null;setCompose(false);draw()}
 function escalate(text,acts){const box=$('inbox');if(box.querySelector('.small'))box.innerHTML='';const d=document.createElement('div');d.className='item';
